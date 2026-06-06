@@ -248,10 +248,3 @@ node --check src/agents/runner.js
 - Rotate credentials immediately if they are exposed.
 - Review generated code before running it in production.
 
-## Resume Summary
-
-Built an agentic AI CLI with orchestrated specialist agents for code generation, code review, planning, vulnerability scanning, and project explanation. Integrated OpenRouter-compatible LLM calls, local filesystem tools, interactive CLI workflows, and Nodemailer-based email notifications for codebase changes.
-
-## License
-
-This project is currently private/unlicensed unless a license file is added.
