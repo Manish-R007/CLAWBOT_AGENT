@@ -1,250 +1,197 @@
 # ManishClaw
 
-ManishClaw is an agentic AI command-line assistant for building, explaining, planning, reviewing, and scanning codebases. It uses a multi-agent workflow powered by OpenRouter-compatible LLM calls, filesystem tools, and optional email notifications for code changes.
+> **Agentic AI CLI** — Agent, Ask, and Plan modes powered by OpenAI Agents SDK + OpenRouter
 
-## Features
+A powerful command-line interface for agentic AI workflows. Leverage LLMs with MCP tools, structured prompting, and intelligent agent orchestration for software development, code generation, and project management tasks.
 
-- Agent mode for creating and modifying project files
-- Ask mode for explaining code and answering project questions
-- Plan mode for feature planning, code review, and vulnerability scanning
-- Multi-agent orchestration with specialist agents
-- Filesystem tool access for creating, reading, updating, deleting, and listing files
-- OpenRouter model integration through the OpenAI-compatible SDK/client
-- Nodemailer-based email notifications when agent mode changes files
-- Interactive CLI launcher with terminal UI, spinners, summaries, and mode selection
+## ✨ Features
+
+- **🤖 Agent Mode** — Autonomous agents with tool access (filesystem, email) that iterate until completion
+- **❓ Ask Mode** — Single-turn LLM queries with contextual codebase awareness
+- **📋 Plan Mode** — Structured task planning and breakdown from requirements
+- **🔌 MCP Integration** — Model Context Protocol servers for filesystem and email tools with human approval gates
+- **🌍 Multi-Model Support** — OpenRouter integration for flexible LLM provider selection
+- **💻 Rich CLI UX** — Spinners, gradients, colored output, and interactive prompts
+- **⚡ Streaming** — Real-time agent iteration and response streaming
 
 ## Tech Stack
 
-- Node.js
-- Commander for CLI commands
-- OpenAI SDK with OpenRouter-compatible API configuration
-- Nodemailer for SMTP email delivery
-- Clack prompts for interactive input
-- Chalk, gradient-string, boxen, ora, and wrap-ansi for terminal UI
-
-## Project Structure
-
-```text
-bin/
-  manishclaw.js              CLI entry point
-
-src/
-  agents/
-    orchestrator.js          Routes work to specialist agents
-    runner.js                Runs the model/tool loop
-
-  commands/
-    wakeup.js                Interactive launcher
-
-  modes/
-    agent.js                 Build/code mode
-    ask.js                   Code explanation mode
-    plan.js                  Planning, review, and security mode
-
-  tools/
-    filesystem.js            Filesystem tools exposed to agents
-    sendEmailtool.js         Nodemailer email tool
-    changeEmailNotifier.js   Detects changed files and sends notifications
-
-  ui/
-    display.js               CLI output helpers
-    spinner.js               Spinner definitions
-
-  utils/
-    config.js                Environment/config loading
-    text.js                  Model output cleanup
-```
-
-## How It Works
-
-ManishClaw follows an agentic workflow:
-
-1. The CLI receives a user request.
-2. The orchestrator selects the correct mode or specialist agent.
-3. The selected agent receives a system prompt, user prompt, and available tools.
-4. The runner calls the configured OpenRouter model.
-5. If the model requests a tool call, ManishClaw executes the local tool and sends the result back to the model.
-6. The loop continues until the agent completes the task.
-
-## Agents
-
-The project includes these agent roles:
-
-- OrchestratorAgent: routes requests to the correct workflow
-- ArchitectAgent: designs project structure and scaffolds files
-- CoderAgent: writes implementation code
-- ExplainerAgent: explains code and answers questions
-- PlannerAgent: creates implementation plans
-- ReviewerAgent: reviews code quality and maintainability
-- VulnScannerAgent: scans code for security risks
-- SendEmailAgent: sends email through the Nodemailer tool
+- **Runtime**: Node.js 18+
+- **LLM Framework**: OpenAI Agents SDK
+- **LLM Provider**: OpenRouter (OpenAI-compatible API)
+- **Tool Protocol**: Model Context Protocol (MCP)
+- **CLI Framework**: Commander.js
+- **UI/UX**: @clack/prompts, chalk, ora, gradient-string, boxen
+- **Email**: Nodemailer
+- **Config**: dotenv
+- **Validation**: Zod
 
 ## Installation
 
-Install dependencies:
+### Prerequisites
+- Node.js 18.0.0 or higher
+- OpenRouter API key (free tier available)
+
+### Setup
 
 ```bash
+# Clone the repository
+git clone https://github.com/manishclaw/clawbot.git
+cd clawbot
+
+# Install dependencies
 npm install
+
+# Create environment configuration
+cp .env.example .env
+# Edit .env with your API key and preferences
 ```
 
-Run the CLI:
+## Configuration
+
+### Environment Variables
+
+Create a `.env` file in the root directory:
+
+```env
+# OpenRouter API Configuration
+OPENROUTER_API_KEY=your_api_key_here
+OPENROUTER_MODEL=gemma-4-31b-it:free  # or any OpenRouter model
+
+# Application Settings
+APP_NAME=ManishClaw
+APP_URL=https://github.com/manishclaw
+```
+
+Or place `.manishclaw/.env` in your home directory for global configuration.
+
+## Usage
+
+### Running the CLI
 
 ```bash
+# Start interactive mode
 npm start
+
+# Watch mode (auto-reload on file changes)
+npm run dev
+
+# Run with specific command
+node bin/manishclaw.js [options]
 ```
 
-Or run directly:
+### Modes
+
+#### Agent Mode
+Autonomous agent that takes a request, iterates with available tools, and completes tasks:
 
 ```bash
-node bin/manishclaw.js
+manishclaw agent "Create a React component library with TypeScript"
 ```
 
-## Environment Variables
+The agent will:
+- Design project structure
+- Create directories and skeleton files
+- Use MCP tools for filesystem operations
+- Request human approval for sensitive actions
+- Iterate until task completion
 
-Create a `.env` file in the project root.
-
-```env
-OPENROUTER_API_KEY=your_openrouter_api_key
-OPENROUTER_MODEL=openai/gpt-oss-120b
-
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_SECURE=false
-SMTP_USER=your_sender_gmail@gmail.com
-SMTP_PASS=your_gmail_app_password
-SMTP_FROM=your_sender_gmail@gmail.com
-```
-
-### OpenRouter
-
-`OPENROUTER_API_KEY` is required for all AI features.
-
-`OPENROUTER_MODEL` is optional. If it is not set, the app defaults to:
-
-```text
-openai/gpt-oss-120b
-```
-
-### Gmail SMTP
-
-For Gmail, `SMTP_PASS` must be a Google App Password, not your normal Gmail password.
-
-To create one:
-
-1. Enable 2-Step Verification on the Gmail account.
-2. Open Google Account settings.
-3. Go to App passwords.
-4. Generate an app password for Mail.
-5. Use that generated password as `SMTP_PASS`.
-
-## CLI Commands
-
-Start the interactive launcher:
+#### Ask Mode
+Get direct answers from an LLM with codebase context:
 
 ```bash
-manishclaw wakeup
+manishclaw ask "How do I set up authentication in this project?"
 ```
 
-Run agent mode:
+#### Plan Mode
+Break down requirements into actionable tasks:
 
 ```bash
-manishclaw agent "Build a todo app with React and Express"
+manishclaw plan "Build a user authentication system with JWT"
 ```
 
-Run agent mode against a specific directory:
+## Project Structure
 
-```bash
-manishclaw agent "Add authentication" --dir ./my-project
 ```
-
-Ask a question about the codebase:
-
-```bash
-manishclaw ask "Explain how the orchestrator works"
+clawbot/
+├── bin/
+│   └── manishclaw.js          # Entry point
+├── src/
+│   ├── agents/
+│   │   ├── orchestrator.js    # Multi-agent coordination
+│   │   ├── runner.js          # Agent loop with retries
+│   │   └── sdkRuntime.js      # OpenAI Agents SDK runtime
+│   ├── commands/
+│   │   └── wakeup.js          # CLI commands
+│   ├── mcp/
+│   │   ├── client.js          # MCP client with tool routing
+│   │   └── server.js          # MCP servers (filesystem, email)
+│   ├── modes/
+│   │   ├── agent.js           # Agent mode implementation
+│   │   ├── ask.js             # Ask mode implementation
+│   │   └── plan.js            # Plan mode implementation
+│   ├── tools/
+│   │   ├── changeEmailNotifier.js  # Codebase change notifications
+│   │   ├── filesystem.js           # File operations
+│   │   └── sendEmailtool.js        # Email sending
+│   ├── ui/
+│   │   ├── display.js         # CLI output formatting
+│   │   └── spinner.js         # Spinner animations
+│   └── utils/
+│       ├── config.js          # Configuration loading
+│       └── text.js            # Text utilities
+├── .env                       # Environment variables
+├── .gitignore
+├── package.json
+└── README.md
 ```
-
-Ask about one file:
-
-```bash
-manishclaw ask "Explain this file" --file src/agents/runner.js
-```
-
-Plan a feature:
-
-```bash
-manishclaw plan "Add OAuth login with GitHub"
-```
-
-Review the codebase:
-
-```bash
-manishclaw plan --review
-```
-
-Scan for vulnerabilities:
-
-```bash
-manishclaw plan --vuln
-```
-
-## Email Notifications
-
-When agent mode runs, ManishClaw:
-
-1. Takes a snapshot of the codebase before the agent starts.
-2. Runs the agent workflow.
-3. Takes another snapshot after the workflow finishes.
-4. Detects created, updated, and deleted files.
-5. Sends a summary email if files changed.
-
-The default notification recipient is:
-
-```text
-developermanishr@gmail.com
-```
-
-You can override it with:
-
-```env
-CHANGE_EMAIL_TO=another_email@example.com
-```
-
-Disable code-change emails with:
-
-```env
-CHANGE_EMAIL_ENABLED=false
-```
-
-## Email Content
-
-The email includes:
-
-- Target directory
-- Original request
-- Created files
-- Updated files
-- Deleted files
-- Agent summary
 
 ## Development
 
-Run in watch mode:
+### Available Scripts
 
 ```bash
-npm run dev
+npm start      # Run the CLI
+npm run dev    # Run with watch mode
+npm run setup  # Initialize setup
 ```
 
-Check a file for syntax errors:
+### MCP Servers
 
-```bash
-node --check src/agents/runner.js
-```
+The project runs two MCP servers:
 
-## Security Notes
+1. **Filesystem Server** — Read/write files and directories with human approval
+2. **Email Server** — Send emails via Nodemailer with approval gates
 
-- Do not commit `.env`.
-- Do not share API keys or app passwords.
-- Use Gmail App Passwords instead of normal Gmail passwords.
-- Rotate credentials immediately if they are exposed.
-- Review generated code before running it in production.
+Human approval is required for:
+- Creating/updating/deleting files
+- Sending emails
 
+## Security Considerations
+
+- ✅ Sensitive tool calls require human approval
+- ✅ Environment variables stored securely (not committed)
+- ✅ API keys never logged
+- ✅ Transient error handling with backoff retry logic
+
+## Contributing
+
+Contributions welcome! Please:
+
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit your changes (`git commit -m 'Add amazing feature'`)
+4. Push to the branch (`git push origin feature/amazing-feature`)
+5. Open a Pull Request
+
+## License
+
+MIT
+
+## Author
+
+**Manish Claw** — [GitHub](https://github.com/manishclaw)
+
+## Support
+
+For issues, questions, or feature requests, please open an issue on GitHub.
