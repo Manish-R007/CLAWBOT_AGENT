@@ -2,167 +2,117 @@
 /**
  * ManishClaw Agent Runner
  *
- * Uses the @openai/agents SDK with OpenRouter as the backend.
- * The SDK is OpenAI-compatible so we pass a custom openaiClient
- * pointing at https://openrouter.ai/api/v1
- *
- * Multi-agent handoff pattern:
- *   Orchestrator → (routes to) → AgentMode | AskMode | PlanMode
- *                                    ↓
- *                             Sub-specialist agents
- *                             (ArchitectAgent, CoderAgent,
- *                              ReviewAgent, VulnAgent, etc.)
+ * SDK-native agent runtime using:
+ * - OpenAI Agents SDK Agent/run
+ * - OpenRouter through OpenAI-compatible Chat Completions
+ * - Custom Streamable HTTP MCP servers for filesystem and email tools
+ * - Human approval inside the MCP server before sensitive actions
  */
 
-import OpenAI from "openai";
-import { buildOpenRouterClient, getConfig } from "../utils/config.js";
-import {
-  logAgentEvent,
-  createSpinner,
-  brand,
-  divider,
-  showError,
-} from "../ui/display.js";
+import { buildOpenRouterClient } from "../utils/config.js";
+import { createSdkAgentRuntime } from "./sdkRuntime.js";
+import { createSpinner, brand, logAgentEvent } from "../ui/display.js";
+import { cleanModelOutput } from "../utils/text.js";
 
-// ─── Low-level chat completion (direct OpenRouter call) ────────────────────────
-// We use this as the foundation since @openai/agents may need patching
-// for OpenRouter. This gives us full control.
+const TRANSIENT_ERROR_PATTERNS = [
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "UND_ERR",
+  "socket hang up",
+  "terminated",
+  "fetch failed",
+];
+
+function isTransientConnectionError(error) {
+  const text = `${error?.code || ""} ${error?.message || ""} ${error?.cause?.code || ""} ${error?.cause?.message || ""}`;
+  return TRANSIENT_ERROR_PATTERNS.some((pattern) =>
+    text.toLowerCase().includes(pattern.toLowerCase())
+  );
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export async function runAgentLoop({
   systemPrompt,
   userMessage,
-  tools = [],
-  onToolCall,
-  onHandoff,
+  targetDir,
+  includeEmailTools = false,
   agentName = "Agent",
   spinnerType = "default",
   maxIterations = 20,
+  handoffs = [],
+  maxRetries = 2,
 }) {
-  const cfg = buildOpenRouterClient();
-  if (!cfg) {
-    throw new Error("MISSING_API_KEY");
-  }
-
-  const { client, model } = cfg;
   const spinner = createSpinner(`${agentName} is thinking...`, spinnerType);
   spinner.start();
 
-  const messages = [
-    { role: "system", content: systemPrompt },
-    { role: "user", content: userMessage },
-  ];
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let runtime;
+    let startedOutput = false;
+    let streamedOutput = "";
 
-  // Build OpenAI-format tool definitions
-  const openaiTools = tools.map((t) => ({
-    type: "function",
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: t.parameters,
-    },
-  }));
-
-  let finalResponse = "";
-  let iterations = 0;
-
-  while (iterations < maxIterations) {
-    iterations++;
-
-    let response;
     try {
-      response = await client.chat.completions.create({
-        model,
-        messages,
-        tools: openaiTools.length > 0 ? openaiTools : undefined,
-        tool_choice: openaiTools.length > 0 ? "auto" : undefined,
-        max_tokens: 4096,
-        temperature: 0.3,
+      runtime = await createSdkAgentRuntime({
+        agentName,
+        instructions: systemPrompt,
+        targetDir,
+        includeEmailTools,
+        handoffs,
       });
-    } catch (err) {
-      spinner.fail(brand.error(`${agentName} failed`));
-      throw err;
-    }
 
-    const choice = response.choices[0];
-    const msg = choice.message;
+      const result = await runtime.run(userMessage, {
+        stream: true,
+        maxTurns: maxIterations,
+      });
 
-    // Add assistant message to history
-    messages.push(msg);
+      spinner.text = brand.muted(`${agentName} is streaming...`);
 
-    // ── Text response (no tool calls) ──────────────────────────────────────
-    if (!msg.tool_calls || msg.tool_calls.length === 0) {
-      spinner.succeed(brand.success(`${agentName} completed`));
-      finalResponse = msg.content || "";
-      break;
-    }
-
-    // ── Tool calls ─────────────────────────────────────────────────────────
-    spinner.text = brand.muted(`${agentName} is working...`);
-
-    const toolResults = [];
-    for (const toolCall of msg.tool_calls) {
-      const fnName = toolCall.function.name;
-      let fnArgs;
-      try {
-        fnArgs = JSON.parse(toolCall.function.arguments || "{}");
-      } catch {
-        fnArgs = {};
+      for await (const chunk of result.toTextStream()) {
+        streamedOutput += chunk;
       }
 
-      // Check for handoff tool
-      if (fnName.startsWith("handoff_to_")) {
-        const targetAgent = fnName.replace("handoff_to_", "");
+      await result.completed;
+
+      const displayOutput = cleanModelOutput(streamedOutput);
+      if (displayOutput) {
         spinner.stop();
-        logAgentEvent("handoff", `${agentName} → ${targetAgent}`);
-        if (onHandoff) {
-          const handoffResult = await onHandoff(targetAgent, fnArgs);
-          toolResults.push({
-            tool_call_id: toolCall.id,
-            role: "tool",
-            content: handoffResult || `Handed off to ${targetAgent}`,
-          });
-        }
-        spinner.start();
-        continue;
-      }
-
-      // Regular tool
-      spinner.stop();
-      logAgentEvent("tool", `${fnName}(${JSON.stringify(fnArgs).slice(0, 80)})`);
-      spinner.start();
-
-      const tool = tools.find((t) => t.name === fnName);
-      let result;
-      if (tool && tool.execute) {
-        try {
-          result = await tool.execute(fnArgs);
-          if (onToolCall) onToolCall(fnName, fnArgs, result);
-        } catch (e) {
-          result = JSON.stringify({ error: e.message });
-        }
+        process.stdout.write(brand.muted(`${agentName}: `));
+        process.stdout.write(displayOutput);
+        process.stdout.write("\n");
+        startedOutput = true;
       } else {
-        result = JSON.stringify({ error: `Tool "${fnName}" not found` });
+        spinner.stop();
+      }
+      spinner.succeed(brand.success(`${agentName} completed`));
+
+      if (typeof result.finalOutput === "string") return cleanModelOutput(result.finalOutput);
+      if (typeof result.finalOutput === "undefined") return "";
+      return cleanModelOutput(JSON.stringify(result.finalOutput));
+    } catch (err) {
+      const canRetry =
+        !startedOutput &&
+        attempt < maxRetries &&
+        isTransientConnectionError(err);
+
+      if (!canRetry) {
+        spinner.fail(brand.error(`${agentName} failed`));
+        throw err;
       }
 
-      toolResults.push({
-        tool_call_id: toolCall.id,
-        role: "tool",
-        content: typeof result === "string" ? result : JSON.stringify(result),
-      });
+      spinner.stop();
+      logAgentEvent(
+        "warning",
+        `${agentName} connection dropped (${err.code || err.message}). Retrying ${attempt + 1}/${maxRetries}...`
+      );
+      spinner.start();
+      await sleep(800 * (attempt + 1));
+    } finally {
+      if (runtime) await runtime.close();
     }
-
-    // Add all tool results to messages
-    messages.push(...toolResults);
-
-    // If there were tool calls the finish_reason is "tool_calls" — keep looping.
-    // Only break on explicit "stop" without tool_calls (handled at top of loop).
   }
-
-  if (iterations >= maxIterations) {
-    spinner.warn(brand.warning("Max iterations reached"));
-  }
-
-  return finalResponse;
 }
 
 // ─── Orchestrator: routes user intent to the right agent ──────────────────────
@@ -193,7 +143,7 @@ Return ONLY a JSON object with:
 
 Mode routing rules:
 - agent: building apps, creating projects, file operations, coding tasks
-- ask: explaining code, answering questions, clarifying concepts  
+- ask: explaining code, answering questions, clarifying concepts
 - plan: feature planning, code review, vulnerability scanning, architecture review`,
         },
         { role: "user", content: input },
@@ -209,7 +159,7 @@ Mode routing rules:
       return JSON.parse(jsonMatch[0]);
     }
     return { mode: context.defaultMode || "agent", subAgent: "coder", intent: input };
-  } catch (err) {
+  } catch {
     spinner.fail("Orchestrator failed");
     return { mode: context.defaultMode || "agent", subAgent: "coder", intent: input };
   }
